@@ -19,17 +19,39 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// Make a whole tree writable, so read-only leftovers from an earlier run can
+// be removed: deleting a file needs write permission on its parent directory,
+// not on the file itself.
+function makeWritableRecursive(path: string): void {
+  let st;
+  try {
+    st = lstatSync(path);
+  } catch {
+    return;
+  }
+  if (st.isDirectory()) {
+    try {
+      chmodSync(path, 0o755);
+    } catch {
+      // A directory that cannot be chmodded is still attempted below.
+    }
+    for (const entry of readdirSync(path)) makeWritableRecursive(join(path, entry));
+  } else {
+    try {
+      chmodSync(path, 0o644);
+    } catch {
+      // A file that cannot be chmodded is still removed by its parent's write bit.
+    }
+  }
+}
+
 // Clear only the entries inside the output directory (never the directory
 // itself), making each child writable first so read-only leftovers cannot
 // block a re-run.
 mkdirSync(out, { recursive: true });
 for (const entry of readdirSync(out)) {
   const path = join(out, entry);
-  try {
-    chmodSync(path, 0o755);
-  } catch {
-    // A child that cannot be chmodded is still removed below if possible.
-  }
+  makeWritableRecursive(path);
   rmSync(path, { recursive: true, force: true });
 }
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
